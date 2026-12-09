@@ -16,6 +16,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -67,11 +68,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenLockRotation
 import androidx.compose.material.icons.filled.ScreenRotation
@@ -120,6 +123,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -127,7 +132,8 @@ import kotlinx.coroutines.delay
 
 class WebAppBridge(
     private val onPrintRequest: () -> Unit,
-    private val onNotifyRequest: (String, String) -> Unit
+    private val onNotifyRequest: (String, String) -> Unit,
+    private val onCloseRequest: () -> Unit = {}
 ) {
     @JavascriptInterface
     fun printPage() {
@@ -137,6 +143,11 @@ class WebAppBridge(
     @JavascriptInterface
     fun showNotification(title: String, message: String) {
         onNotifyRequest(title, message)
+    }
+
+    @JavascriptInterface
+    fun closePopup() {
+        onCloseRequest()
     }
 }
 
@@ -156,6 +167,8 @@ fun OrderKerjaApp(
     var hasAutoFallenBack by remember { mutableStateOf(false) }
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    var popupWebView by remember { mutableStateOf<WebView?>(null) }
+    var popupPrintTriggered by remember { mutableStateOf(false) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var rendererCrashCount by remember { mutableIntStateOf(0) }
     var useSoftwareLayer by remember { mutableStateOf(isRunningOnEmulator()) }
@@ -175,6 +188,19 @@ fun OrderKerjaApp(
     var showInfoDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
     var isOrientationLocked by remember { mutableStateOf(false) }
+
+    fun closePopup() {
+        val currentPopup = popupWebView
+        popupWebView = null
+        popupPrintTriggered = false
+        if (currentPopup != null) {
+            (currentPopup.parent as? ViewGroup)?.removeView(currentPopup)
+            try {
+                currentPopup.destroy()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     // Dismiss splash smoothly once initial load completes or if an error overlay needs to show
     LaunchedEffect(isLoading, progress, loadErrorMessage) {
@@ -512,6 +538,7 @@ fun OrderKerjaApp(
                             domStorageEnabled = true
                             databaseEnabled = true
                             javaScriptCanOpenWindowsAutomatically = true
+                            setSupportMultipleWindows(true)
                             allowContentAccess = true
                             allowFileAccess = true
                             loadsImagesAutomatically = true
@@ -575,6 +602,13 @@ fun OrderKerjaApp(
                                 request: WebResourceRequest?
                             ): Boolean {
                                 val uri = request?.url ?: return false
+                                val urlStr = uri.toString()
+                                if (urlStr.startsWith("about:blank#blocked")) {
+                                    if (!usingBackupUrl) {
+                                        switchToBackup("Popup diblokir pada URL utama, beralih ke URL script asli")
+                                    }
+                                    return true
+                                }
                                 val scheme = uri.scheme?.lowercase() ?: return false
                                 return if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob") {
                                     false
@@ -730,6 +764,172 @@ fun OrderKerjaApp(
                             override fun onPermissionRequest(request: PermissionRequest?) {
                                 request?.grant(request.resources)
                             }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: Message?
+                            ): Boolean {
+                                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                closePopup()
+
+                                val popup = WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    isFocusable = true
+                                    isFocusableInTouchMode = true
+                                    overScrollMode = View.OVER_SCROLL_NEVER
+                                    setBackgroundColor(android.graphics.Color.WHITE)
+
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                                    }
+                                    if (useSoftwareLayer) {
+                                        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                    }
+
+                                    val popupCookies = CookieManager.getInstance()
+                                    popupCookies.setAcceptCookie(true)
+                                    popupCookies.setAcceptThirdPartyCookies(this, true)
+
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        databaseEnabled = true
+                                        javaScriptCanOpenWindowsAutomatically = true
+                                        allowContentAccess = true
+                                        allowFileAccess = true
+                                        loadsImagesAutomatically = true
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                        setSupportZoom(true)
+                                        builtInZoomControls = true
+                                        displayZoomControls = false
+                                        useWideViewPort = true
+                                        loadWithOverviewMode = true
+                                        userAgentString = userAgentString.replace("; wv", "")
+                                    }
+
+                                    addJavascriptInterface(
+                                        WebAppBridge(
+                                            onPrintRequest = {
+                                                post {
+                                                    if (!popupPrintTriggered) {
+                                                        popupPrintTriggered = true
+                                                        onPrintWebView(this)
+                                                    }
+                                                }
+                                            },
+                                            onNotifyRequest = { title, msg ->
+                                                post { onTriggerNotification(title, msg) }
+                                            },
+                                            onCloseRequest = {
+                                                post { closePopup() }
+                                            }
+                                        ),
+                                        "AndroidBridge"
+                                    )
+
+                                    fun injectPopupHooks(target: WebView?) {
+                                        target?.evaluateJavascript(
+                                            """
+                                            (function() {
+                                                if (window.AndroidBridge) {
+                                                    window.print = function() { window.AndroidBridge.printPage(); };
+                                                    window.close = function() { window.AndroidBridge.closePopup(); };
+                                                }
+                                            })();
+                                            """.trimIndent(),
+                                            null
+                                        )
+                                    }
+
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean {
+                                            val uri = request?.url ?: return false
+                                            if (uri.toString().startsWith("about:blank#blocked")) {
+                                                return true
+                                            }
+                                            val scheme = uri.scheme?.lowercase() ?: return false
+                                            return if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob") {
+                                                false
+                                            } else {
+                                                try {
+                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                } catch (_: Exception) {
+                                                }
+                                                closePopup()
+                                                true
+                                            }
+                                        }
+
+                                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                            super.onPageStarted(view, url, favicon)
+                                            injectPopupHooks(view)
+                                        }
+
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            injectPopupHooks(view)
+
+                                            if ((url == null || url == "about:blank") && !popupPrintTriggered) {
+                                                view?.evaluateJavascript(
+                                                    """
+                                                    (function() {
+                                                        return (document.body && document.body.innerHTML.trim().length > 0) ? 'HAS_CONTENT' : 'EMPTY';
+                                                    })();
+                                                    """.trimIndent()
+                                                ) { res ->
+                                                    if (res?.contains("HAS_CONTENT") == true && !popupPrintTriggered) {
+                                                        view.postDelayed({
+                                                            if (!popupPrintTriggered && popupWebView === view) {
+                                                                popupPrintTriggered = true
+                                                                onPrintWebView(view)
+                                                            }
+                                                        }, 300L)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            closePopup()
+                                            return true
+                                        }
+                                    }
+
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onCloseWindow(window: WebView?) {
+                                            closePopup()
+                                        }
+
+                                        override fun onShowFileChooser(
+                                            webView: WebView?,
+                                            filePathCallback: ValueCallback<Array<Uri>>?,
+                                            fileChooserParams: FileChooserParams?
+                                        ): Boolean {
+                                            if (filePathCallback != null) {
+                                                onOpenFileChooser(filePathCallback, fileChooserParams)
+                                                return true
+                                            }
+                                            return false
+                                        }
+                                    }
+                                }
+
+                                popupWebView = popup
+                                transport.webView = popup
+                                resultMsg.sendToTarget()
+                                return true
+                            }
                         }
 
                         loadUrl(activeEndpoint)
@@ -867,6 +1067,70 @@ fun OrderKerjaApp(
             SplashScreenOverlay(
                 progress = if (!isLoading) 1f else progress.coerceIn(0.05f, 1f)
             )
+        }
+    }
+
+    val activePopup = popupWebView
+    if (activePopup != null) {
+        Dialog(
+            onDismissRequest = { closePopup() },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp),
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Pratinjau Cetak",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = { onPrintWebView(activePopup) },
+                                modifier = Modifier.testTag("popup_print_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Print,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Cetak")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(
+                                onClick = { closePopup() },
+                                modifier = Modifier.testTag("popup_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Tutup"
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { activePopup },
+                        onRelease = { view ->
+                            (view.parent as? ViewGroup)?.removeView(view)
+                        }
+                    )
+                }
+            }
         }
     }
 
