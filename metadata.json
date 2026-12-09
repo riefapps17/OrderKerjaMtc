@@ -1,0 +1,6 @@
+{
+  "name": "Order Kerja",
+  "description": "Android wrapper application for Order Kerja GAS web app with offline cache, camera/gallery upload, notifications, and print view.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Order Kerja</string>
+    <string name="status_offline_cached">Mode Offline (Cache)</string>
+    <string name="status_backup_url">URL Script Asli (Backup)</string>
+    <string name="status_primary_url">URL Utama</string>
+    <string name="action_back">Kembali</string>
+    <string name="action_forward">Maju</string>
+    <string name="action_reload">Muat Ulang</string>
+    <string name="action_print">Cetak Halaman</string>
+    <string name="action_menu">Menu</string>
+    <string name="action_retry">Coba Lagi</string>
+    <string name="action_switch_url">Switch URL Aplikasi</string>
+    <string name="action_use_backup">Gunakan URL Script Asli</string>
+    <string name="action_use_primary">Gunakan URL Utama</string>
+    <string name="action_lock_rotation">Kunci Rotasi Layar</string>
+    <string name="action_unlock_rotation">Buka Kunci Rotasi (Terkunci)</string>
+    <string name="action_exit_app">Keluar Aplikasi</string>
+    <string name="action_load_cache">Muat dari Cache</string>
+</resources>
