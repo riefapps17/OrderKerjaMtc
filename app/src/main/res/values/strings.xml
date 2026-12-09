@@ -16,4 +16,7 @@
     <string name="action_unlock_rotation">Buka Kunci Rotasi (Terkunci)</string>
     <string name="action_exit_app">Keluar Aplikasi</string>
     <string name="action_load_cache">Muat dari Cache</string>
+    <string name="action_about_app">Tentang Aplikasi</string>
+    <string name="action_contact_developer">Kontak Pembuat</string>
+    <string name="developer_email">rief.appscrip@gmail.com</string>
 </resources>

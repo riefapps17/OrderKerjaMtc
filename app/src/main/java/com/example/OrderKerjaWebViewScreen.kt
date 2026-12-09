@@ -2,6 +2,8 @@ package com.example
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -34,25 +36,40 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -89,9 +106,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -140,6 +164,7 @@ fun OrderKerjaApp(
 
     var isLoading by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
+    var showSplash by remember { mutableStateOf(true) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var pageTitle by remember { mutableStateOf("Order Kerja") }
@@ -148,7 +173,18 @@ fun OrderKerjaApp(
     var isOffline by remember { mutableStateOf(!isNetworkAvailable(context)) }
     var showMenu by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showContactDialog by remember { mutableStateOf(false) }
     var isOrientationLocked by remember { mutableStateOf(false) }
+
+    // Dismiss splash smoothly once initial load completes or if an error overlay needs to show
+    LaunchedEffect(isLoading, progress, loadErrorMessage) {
+        if (loadErrorMessage != null) {
+            showSplash = false
+        } else if (showSplash && (!isLoading || progress >= 1f)) {
+            delay(300L)
+            showSplash = false
+        }
+    }
 
     fun switchToBackup(reason: String? = null) {
         if (!usingBackupUrl) {
@@ -289,8 +325,9 @@ fun OrderKerjaApp(
         webViewInstance?.goBack()
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 title = {
@@ -404,12 +441,22 @@ fun OrderKerjaApp(
                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) }
                         )
                         DropdownMenuItem(
-                            text = { Text("Tentang Aplikasi") },
+                            text = { Text(stringResource(R.string.action_about_app)) },
                             onClick = {
                                 showMenu = false
                                 showInfoDialog = true
                             },
-                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) }
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                            modifier = Modifier.testTag("menu_about_app")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_contact_developer)) },
+                            onClick = {
+                                showMenu = false
+                                showContactDialog = true
+                            },
+                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                            modifier = Modifier.testTag("menu_contact_developer")
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
@@ -445,10 +492,11 @@ fun OrderKerjaApp(
                             )
                             isFocusable = true
                             isFocusableInTouchMode = true
+                            overScrollMode = View.OVER_SCROLL_NEVER
                             setBackgroundColor(android.graphics.Color.WHITE)
 
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                             }
                             if (useSoftwareLayer) {
                                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
@@ -704,45 +752,17 @@ fun OrderKerjaApp(
             )
             }
 
-            // Subtle loading progress bar + quick switch chip if primary takes a while
-            Column(
+            // Thin progress bar for subsequent navigations after splash closes
+            AnimatedVisibility(
+                visible = isLoading && !showSplash,
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
             ) {
-                AnimatedVisibility(visible = isLoading) {
-                    LinearProgressIndicator(
-                        progress = { if (progress > 0f) progress else 0.1f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                AnimatedVisibility(visible = isLoading && !usingBackupUrl) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f),
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Memuat aplikasi GAS...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            TextButton(
-                                onClick = { switchToBackup("Beralih ke URL script asli") }
-                            ) {
-                                Text("Pakai URL Script")
-                            }
-                        }
-                    }
-                }
+                LinearProgressIndicator(
+                    progress = { if (progress > 0f) progress else 0.1f },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             // Friendly error / offline fallback overlay so user never gets stuck on a white screen
@@ -838,27 +858,120 @@ fun OrderKerjaApp(
                 }
             }
         }
+        }
+
+        AnimatedVisibility(
+            visible = showSplash && loadErrorMessage == null,
+            exit = fadeOut(animationSpec = tween(durationMillis = 350))
+        ) {
+            SplashScreenOverlay(
+                progress = if (!isLoading) 1f else progress.coerceIn(0.05f, 1f)
+            )
+        }
     }
 
     if (showInfoDialog) {
         AlertDialog(
             onDismissRequest = { showInfoDialog = false },
-            title = { Text("Order Kerja Wrapper") },
+            title = { Text("Tentang Aplikasi") },
             text = {
                 Text(
-                    "Aplikasi Wrapper Native untuk GAS Order Kerja.\n\n" +
+                    "Order Kerja (v${BuildConfig.VERSION_NAME})\n" +
+                        "Aplikasi wrapper Android ringan untuk akses Google Apps Script Order Kerja.\n\n" +
                         "Fitur:\n" +
                         "• Failover otomatis ke URL Google Apps Script asli\n" +
-                        "• Dukungan Print View (tombol & window.print)\n" +
+                        "• Dukungan Print View (window.print)\n" +
                         "• Notifikasi Lokal\n" +
-                        "• Rotasi Layar (Otomatis / Portrait / Landscape)\n" +
+                        "• Rotasi Layar Otomatis & Kunci Rotasi\n" +
                         "• Caching Offline Otomatis\n" +
-                        "• Upload Foto (Kamera & Galeri)"
+                        "• Upload Foto (Kamera & Galeri)\n\n" +
+                        "Kontak Pembuat:\n" +
+                        "rief.appscrip@gmail.com"
                 )
             },
             confirmButton = {
                 Button(onClick = { showInfoDialog = false }) {
                     Text("Tutup")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showInfoDialog = false
+                        showContactDialog = true
+                    }
+                ) {
+                    Text("Kontak Pembuat")
+                }
+            }
+        )
+    }
+
+    if (showContactDialog) {
+        val developerEmail = stringResource(R.string.developer_email)
+        AlertDialog(
+            onDismissRequest = { showContactDialog = false },
+            icon = { Icon(Icons.Default.Email, contentDescription = null) },
+            title = { Text(stringResource(R.string.action_contact_developer)) },
+            text = {
+                Column {
+                    Text(
+                        text = "Untuk pertanyaan, masukan, atau dukungan teknis aplikasi Order Kerja, hubungi pembuat melalui email:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = developerEmail,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showContactDialog = false
+                        val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                            data = Uri.parse("mailto:$developerEmail")
+                            putExtra(Intent.EXTRA_SUBJECT, "Aplikasi Order Kerja")
+                        }
+                        try {
+                            context.startActivity(emailIntent)
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                "Aplikasi email tidak ditemukan. Email: $developerEmail",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("send_email_button")
+                ) {
+                    Text("Kirim Email")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Developer Email", developerEmail))
+                            Toast.makeText(context, "Email disalin", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.testTag("copy_email_button")
+                    ) {
+                        Text("Salin")
+                    }
+                    TextButton(onClick = { showContactDialog = false }) {
+                        Text("Tutup")
+                    }
                 }
             }
         )
@@ -873,13 +986,128 @@ private fun isNetworkAvailable(context: Context): Boolean {
 }
 
 private fun isRunningOnEmulator(): Boolean {
-    return Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+    val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+    return abi.startsWith("x86", ignoreCase = true) ||
+        Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
         Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+        Build.HARDWARE.contains("cutf", ignoreCase = true) ||
+        Build.HARDWARE.contains("vsoc", ignoreCase = true) ||
+        Build.BOARD.contains("cutf", ignoreCase = true) ||
         Build.FINGERPRINT.startsWith("generic", ignoreCase = true) ||
         Build.FINGERPRINT.startsWith("unknown", ignoreCase = true) ||
+        Build.FINGERPRINT.contains("cf_", ignoreCase = true) ||
         Build.MODEL.contains("Emulator", ignoreCase = true) ||
+        Build.MODEL.contains("Cuttlefish", ignoreCase = true) ||
         Build.MODEL.contains("Android SDK built for", ignoreCase = true) ||
         Build.PRODUCT.contains("sdk", ignoreCase = true) ||
         Build.PRODUCT.contains("emulator", ignoreCase = true) ||
-        Build.BRAND.startsWith("generic", ignoreCase = true) && Build.DEVICE.startsWith("generic", ignoreCase = true)
+        Build.PRODUCT.contains("cf_", ignoreCase = true) ||
+        Build.DEVICE.contains("vsoc", ignoreCase = true) ||
+        (Build.BRAND.startsWith("generic", ignoreCase = true) && Build.DEVICE.startsWith("generic", ignoreCase = true))
+}
+
+@Composable
+private fun SplashScreenOverlay(progress: Float) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "splash_progress"
+    )
+    val infiniteTransition = rememberInfiniteTransition(label = "splash_logo_pulse")
+    val logoScale by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logo_scale"
+    )
+    val percent = (animatedProgress * 100).toInt().coerceIn(0, 100)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF193B82),
+                        Color(0xFF10285C),
+                        Color(0xFF0A193B)
+                    )
+                )
+            )
+            .testTag("splash_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = Color(0xFF193B82),
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f)),
+                shadowElevation = 16.dp,
+                modifier = Modifier
+                    .size(116.dp)
+                    .scale(logoScale)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.maintenance_app_icon),
+                    contentDescription = stringResource(R.string.app_name),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(30.dp))
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            // Animated percentage progress bar
+            Box(
+                modifier = Modifier
+                    .width(220.dp)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.18f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction = animatedProgress)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFFF59E0B),
+                                    Color(0xFFFDE68A)
+                                )
+                            )
+                        )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.testTag("splash_percent_text")
+            )
+        }
+    }
 }
