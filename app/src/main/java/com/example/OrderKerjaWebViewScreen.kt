@@ -104,6 +104,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -187,6 +188,8 @@ fun OrderKerjaApp(
     var showMenu by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
+    var lastBackPressTime by remember { mutableLongStateOf(0L) }
     var isOrientationLocked by remember { mutableStateOf(false) }
 
     fun closePopup() {
@@ -346,9 +349,29 @@ fun OrderKerjaApp(
         }
     }
 
-    // Handle hardware/gesture back button inside WebView
-    BackHandler(enabled = canGoBack) {
-        webViewInstance?.goBack()
+    // Handle hardware/gesture back button: never exit immediately; require 2x back press to show exit confirmation
+    BackHandler(enabled = true) {
+        when {
+            popupWebView != null -> closePopup()
+            showInfoDialog -> showInfoDialog = false
+            showContactDialog -> showContactDialog = false
+            showExitConfirmDialog -> showExitConfirmDialog = false
+            webViewInstance?.canGoBack() == true -> webViewInstance?.goBack()
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressTime <= 2500L) {
+                    lastBackPressTime = 0L
+                    showExitConfirmDialog = true
+                } else {
+                    lastBackPressTime = now
+                    Toast.makeText(
+                        context,
+                        "Tekan tombol kembali sekali lagi untuk keluar",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -390,19 +413,6 @@ fun OrderKerjaApp(
                         }
                     }
                     IconButton(
-                        onClick = {
-                            loadErrorMessage = null
-                            isLoading = true
-                            webViewInstance?.reload()
-                        },
-                        modifier = Modifier.testTag("reload_button")
-                    ) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = stringResource(R.string.action_reload)
-                        )
-                    }
-                    IconButton(
                         onClick = { showMenu = !showMenu },
                         modifier = Modifier.testTag("menu_button")
                     ) {
@@ -416,6 +426,17 @@ fun OrderKerjaApp(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_reload)) },
+                            onClick = {
+                                showMenu = false
+                                loadErrorMessage = null
+                                isLoading = true
+                                webViewInstance?.reload()
+                            },
+                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                            modifier = Modifier.testTag("menu_reload")
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_switch_url)) },
                             onClick = {
@@ -1236,6 +1257,34 @@ fun OrderKerjaApp(
                     TextButton(onClick = { showContactDialog = false }) {
                         Text("Tutup")
                     }
+                }
+            }
+        )
+    }
+
+    if (showExitConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmDialog = false },
+            icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
+            title = { Text("Keluar Aplikasi") },
+            text = { Text("Apakah Anda yakin ingin menutup aplikasi Order Kerja dan keluar?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExitConfirmDialog = false
+                        (context as? ComponentActivity)?.finishAndRemoveTask()
+                    },
+                    modifier = Modifier.testTag("confirm_exit_button")
+                ) {
+                    Text("Ya, Keluar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showExitConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_exit_button")
+                ) {
+                    Text("Batal")
                 }
             }
         )
